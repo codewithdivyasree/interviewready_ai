@@ -111,8 +111,35 @@ async def coach(r:Request,p:Query):
     uid=user(r)
     with mutex:cfg=keys.get(uid)
     if not cfg:raise HTTPException(409,"Configure your Groq key in AI Settings")
-    prompt=("Act as senior Python/software engineer interviewer. Ask one challenging contextual question OR when answer is supplied assess factual correctness, code complexity, and communication. Give a score 0-100, specific mistakes, one ideal answer, and one follow-up question. Avoid pretending to have executed submitted code. Topic: "+p.topic+"; mode: "+p.mode+"; previous question: "+p.question+"; answer: "+p.answer)
-    reply=await groq(cfg["key"],cfg["model"],[{"role":"user","content":prompt}])
+    mode=p.mode.lower().strip()
+    if mode in ("learn","explain","tutor","learning"):
+        system=("You are a patient senior software architect teaching a junior Python developer. "
+                "The following user message is a REQUEST FOR EXPLANATION, NOT an interview answer. "
+                "Respond directly to the user's actual question. Explain from basics in simple language "
+                "using a relatable example and short step-by-step sections. Use Markdown headings, bullets, "
+                "and Python examples when appropriate. Explain any jargon. End with at most one quick check "
+                "question only if useful. Never grade, score, criticize grammar, or describe the request as a submission.")
+        prompt="Topic: "+p.topic+"\nLearner's question: "+(p.answer or "Explain this topic simply with an example.")
+    elif mode in ("ask question","question","interview question"):
+        system=("You are a senior software engineer conducting a supportive technical interview. "
+                "Ask exactly ONE concise question at a time about the requested topic. Do not grade "
+                "anything unless an actual answer to a previous question is provided. Use readable Markdown.")
+        prompt="Topic: "+p.topic+"\nRequest: "+(p.answer or "Ask me a practical interview question.")
+    elif mode in ("evaluate answer","evaluation","code review"):
+        system=("You are a constructive senior interviewer evaluating a learner's ACTUAL answer. "
+                "Never claim to have executed code or tests. Explain what is correct, what is missing, "
+                "give actionable improvements and a clearer example answer. A score is optional and should "
+                "only be given when there is a genuine answer to assess. Use clean Markdown formatting.")
+        if not p.answer.strip():
+            raise HTTPException(422,"Enter your answer before requesting an evaluation")
+        prompt="Topic: "+p.topic+"\nInterview question: "+p.question+"\nLearner's answer/code: "+p.answer
+    else:
+        system=("You are a patient senior software architect and technical interviewer. "
+                "Answer the user request appropriately. If it asks for teaching, explain without grading. "
+                "If it asks an interview question, ask just one. Only evaluate actual submitted answers. "
+                "Use clear Markdown.")
+        prompt="Topic: "+p.topic+"\nMode: "+p.mode+"\nPrevious question/context: "+p.question+"\nUser input: "+p.answer
+    reply=await groq(cfg["key"],cfg["model"],[{"role":"system","content":system},{"role":"user","content":prompt}])
     return {"reply":reply}
 class Start(BaseModel):
     topic:str=Field(max_length=200)
