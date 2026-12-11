@@ -23,7 +23,57 @@ const problems=[['Bubble Sort','Write bubble_sort(nums) without built-in sorting
 let selectedProblem=0;
 function assignments(){const assigned=progress.assignments||[];$('#view').innerHTML='<div class="card"><h2>Assignment planner</h2><p>Suggested tasks are derived from your syllabus. Save completion status and add your own assignment.</p><div class="row"><input id="newassign" placeholder="New assignment, e.g. Implement Factory pattern"><button id="addassign">Add</button></div></div><div class="card"><h2>Your assignments</h2>'+(assigned.map((x,i)=>'<div class="assignment row"><label><input type="checkbox" style="width:auto;margin-right:12px" data-assignment="'+i+'" '+(x.done?'checked':'')+'>'+esc(x.title)+'</label><button class="btnsub" data-del="'+i+'">Remove</button></div>').join('')||'<p>No assignments added yet.</p>')+'</div><div class="card"><h2>Suggested exercises</h2>'+problems.slice(0,7).map((x,i)=>'<div class="assignment row"><div><b>'+esc(x[0])+'</b><br><small>'+esc(x[1])+'</small></div><button class="btnsub" data-suggest="'+i+'">Assign</button></div>').join('')+'</div>';$('#addassign').onclick=()=>{let t=$('#newassign').value.trim();if(!t)return;progress.assignments.push({title:t,done:false});save();assignments()};document.querySelectorAll('[data-assignment]').forEach(x=>x.onchange=()=>{progress.assignments[+x.dataset.assignment].done=x.checked;save();assignments()});document.querySelectorAll('[data-del]').forEach(x=>x.onclick=()=>{progress.assignments.splice(+x.dataset.del,1);save();assignments()});document.querySelectorAll('[data-suggest]').forEach(x=>x.onclick=()=>{const title=problems[+x.dataset.suggest][0];if(!progress.assignments.some(a=>a.title===title))progress.assignments.push({title,done:false});save();toast('Added: '+title)})}
 function coding(){$('#view').innerHTML='<div class="twocol"><div class="card"><h2>Coding problem bank</h2>'+problems.map((x,i)=>'<button class="nav '+(selectedProblem===i?'active':'')+'" data-problem="'+i+'">'+esc(x[0])+'</button>').join('')+'</div><div class="card"><h2>'+esc(problems[selectedProblem][0])+'</h2><p>'+esc(problems[selectedProblem][1])+'</p><label class="formlabel">Python / design answer</label><textarea class="codebox" id="solution">'+esc(problems[selectedProblem][2])+'</textarea><div class="row" style="margin-top:14px"><button id="review">Review with AI</button><button class="btnsub" id="exportcode">Download answer</button></div><p class="muted">AI reviews source text only. This website does not execute untrusted Python code or claim test-case correctness.</p><div id="reviewresult" class="chatbox hide"></div></div></div>';document.querySelectorAll('[data-problem]').forEach(x=>x.onclick=()=>{selectedProblem=+x.dataset.problem;coding()});$('#review').onclick=async()=>{if(!ai.connected)return toast('Configure your Groq API key in AI Settings',true);try{$('#review').disabled=true;let r=await api('/ai/coach','POST',{topic:problems[selectedProblem][0],question:problems[selectedProblem][1],answer:$('#solution').value,mode:'code review'});$('#reviewresult').classList.remove('hide');$('#reviewresult').textContent=r.reply;progress.history.push({topic:problems[selectedProblem][0],score:null,at:Date.now()});save()}catch(e){toast(e.message,true)}finally{$('#review').disabled=false}};$('#exportcode').onclick=()=>{const blob=new Blob([$('#solution').value],{type:'text/x-python'}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=problems[selectedProblem][0].toLowerCase().replaceAll(' ','_')+'.py';a.click();URL.revokeObjectURL(u)}}
-function tutor(){$('#view').innerHTML='<div class="card"><div class="row"><h2>✦ AI learning and interview tutor</h2><span class="pill">'+(ai.connected?'Connected':'Requires Groq key')+'</span></div><p>Ask for an explanation or submit an answer. The coach generates questions and suggests improvements after each response.</p><label class="formlabel">Topic</label><input id="tutortopic" value="System Design"><div class="chatbox" id="conversation"><div class="bubble bot">Select a topic and click Ask question. I will ask one question at a time.</div></div><label class="formlabel">Your response / question</label><textarea id="tutoranswer" placeholder="Explain your approach here…"></textarea><div class="row" style="margin-top:12px"><button id="ask" '+(!ai.connected?'disabled':'')+'>Ask question</button><button id="evaluate" '+(!ai.connected?'disabled':'')+'>Evaluate my answer</button><button class="btnsub" id="speak">🔊 Read last reply</button></div></div>';let last='';async function run(mode){try{const answer=$('#tutoranswer').value.trim(),topic=$('#tutortopic').value;$('#conversation').innerHTML+='<div class="bubble me">'+esc(answer||'Please ask me an interview question.')+'</div>';let r=await api('/ai/coach','POST',{topic,answer,question:last,mode});last=r.reply;$('#conversation').innerHTML+='<div class="bubble bot">'+esc(last)+'</div>';$('#conversation').scrollTop=99999;progress.history.push({topic,score:null,at:Date.now()});await save()}catch(e){toast(e.message,true)}}$('#ask').onclick=()=>run('ask question');$('#evaluate').onclick=()=>run('evaluate answer');$('#speak').onclick=()=>talk(last)}
+
+function markdown(raw){
+  const source=String(raw??'').replace(/\r\n?/g,'\n');
+  const lines=source.split('\n'),out=[];let inCode=false,code=[],list=null,table=[];
+  const inline=t=>esc(t).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/\*([^*]+)\*/g,'<em>$1</em>');
+  const flushList=()=>{if(list){out.push('</'+list+'>');list=null}};
+  const flushTable=()=>{if(!table.length)return;out.push('<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">');table.forEach((row,i)=>{if(i===1&&row.every(c=>/^:?-{3,}:?$/.test(c.trim())))return;out.push('<tr>'+row.map(c=>'<'+(i===0?'th':'td')+' style="text-align:left;padding:9px;border-bottom:1px solid #35415b">'+inline(c.trim())+'</'+(i===0?'th':'td')+'>').join('')+'</tr>')});out.push('</table></div>');table=[]};
+  for(const line of lines){
+    if(line.trim().startsWith(String.fromCharCode(96).repeat(3))){flushTable();flushList();if(inCode){out.push('<pre style="background:#091126;padding:14px;border-radius:9px;overflow:auto;white-space:pre"><code>'+esc(code.join('\n'))+'</code></pre>');code=[]}inCode=!inCode;continue}
+    if(inCode){code.push(line);continue}
+    if(/^\s*\|.*\|\s*$/.test(line)){flushList();table.push(line.trim().replace(/^\||\|$/g,'').split('|'));continue}
+    flushTable();
+    if(!line.trim()){flushList();continue}
+    let heading=line.match(/^(#{1,4})\s+(.+)/);
+    if(heading){flushList();const level=Math.min(heading[1].length+2,5);out.push('<h'+level+' style="margin:17px 0 7px">'+inline(heading[2])+'</h'+level+'>');continue}
+    let bullet=line.match(/^\s*[-*]\s+(.+)/),number=line.match(/^\s*\d+\.\s+(.+)/);
+    if(bullet||number){let tag=bullet?'ul':'ol';if(list!==tag){flushList();out.push('<'+tag+' style="padding-left:23px;margin:6px 0">');list=tag}out.push('<li style="margin:5px 0">'+inline((bullet||number)[1])+'</li>');continue}
+    flushList();out.push('<p style="margin:9px 0;line-height:1.65">'+inline(line)+'</p>')
+  }
+  flushTable();flushList();
+  if(inCode&&code.length)out.push('<pre><code>'+esc(code.join('\n'))+'</code></pre>');
+  return out.join('');
+}
+
+function tutor(){
+  $('#view').innerHTML='<div class="card"><div class="row"><h2>✦ AI Learning Tutor</h2><span class="pill">'+(ai.connected?'Groq connected':'Connect Groq in Settings')+'</span></div><p>Learn a concept, practice one interview question, or submit an actual answer for evaluation. Learning questions will never be graded.</p><label class="formlabel">Topic</label><input id="tutortopic" value="System Design"><div class="chatbox" id="conversation" style="max-height:560px"><div class="bubble bot">What would you like to learn today? For example: “What is system design? Explain it simply with a WhatsApp example.”</div></div><label class="formlabel">Your question or answer</label><textarea id="tutoranswer" placeholder="Ask for a simple explanation, or write an answer to an interview question…"></textarea><div class="row" style="margin-top:12px;justify-content:flex-start;flex-wrap:wrap"><button id="explain" '+(!ai.connected?'disabled':'')+'>📖 Explain / Teach me</button><button id="ask" class="btnsub" '+(!ai.connected?'disabled':'')+'>🎯 Ask interview question</button><button id="evaluate" class="btnsub" '+(!ai.connected?'disabled':'')+'>✅ Evaluate my answer</button><button class="ghost" id="speak">🔊 Read reply</button></div><p class="muted" style="margin-top:13px">Use “Explain / Teach me” for definitions or concepts. “Evaluate my answer” is only for answers you have written to an interview question.</p></div>';
+  let lastReply='',lastQuestion='';
+  async function run(mode){
+    const answer=$('#tutoranswer').value.trim(),topic=$('#tutortopic').value.trim()||'Software engineering';
+    if(mode==='evaluate answer'&&!answer){toast('Write your answer before requesting evaluation.',true);return}
+    const input=answer||(mode==='learn'?'Explain '+topic+' in simple words with a real-world example.':'Ask me one question about '+topic);
+    const container=$('#conversation'),controls=['#explain','#ask','#evaluate'].map(x=>$(x));
+    controls.forEach(x=>x.disabled=true);
+    container.innerHTML+='<div class="bubble me">'+esc(input)+'</div>';
+    const pending=document.createElement('div');pending.className='bubble bot';pending.textContent='Thinking…';container.appendChild(pending);container.scrollTop=container.scrollHeight;
+    try{
+      const r=await api('/ai/coach','POST',{topic,answer:input,question:mode==='evaluate answer'?lastQuestion:'',mode});
+      lastReply=r.reply||'No response received.';
+      pending.innerHTML=markdown(lastReply);
+      if(mode==='ask question')lastQuestion=lastReply;
+      $('#tutoranswer').value='';
+      progress.history.push({topic,score:null,at:Date.now(),mode});
+      await save();
+    }catch(e){pending.textContent=e.message;toast(e.message,true)}
+    finally{controls.forEach(x=>x.disabled=!ai.connected);container.scrollTop=container.scrollHeight}
+  }
+  $('#explain').onclick=()=>run('learn');
+  $('#ask').onclick=()=>run('ask question');
+  $('#evaluate').onclick=()=>run('evaluate answer');
+  $('#speak').onclick=()=>talk(lastReply.replace(/[#*|]/g,''));
+}
 function talk(text){if(!text||!('speechSynthesis' in window))return toast('Speech synthesis unavailable',true);speechSynthesis.cancel();let u=new SpeechSynthesisUtterance(text.slice(0,1800));u.rate=1; speechSynthesis.speak(u)}
 function listen(target){const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;if(!Rec)return toast('Voice recognition is not supported in this browser. Try Chrome.',true);let rec=new Rec();rec.lang='en-IN';rec.continuous=false;rec.onresult=e=>{target.value+=(target.value?' ':'')+Array.from(e.results).map(x=>x[0].transcript).join(' ')};rec.onerror=e=>toast('Microphone: '+e.error,true);rec.start()}
 let secureHandler=null;
